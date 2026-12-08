@@ -279,6 +279,8 @@ describe('Histórico de versões (integração)', () => {
       versionId: v1.id,
       userId: editor.id,
       userName: editor.name,
+      reason: 'restore',
+      requestId: null,
     });
     socket.disconnect();
 
@@ -300,6 +302,102 @@ describe('Histórico de versões (integração)', () => {
     expect(backup).toEqual(
       expect.objectContaining({ label: null, restoredFromId: v1.id }),
     );
+  });
+
+  it('aplicar diagrama gerado guarda backup, troca o conteúdo e avisa quem está na sala', async () => {
+    const id = await sharedDiagram();
+    await save(owner, id, {
+      name: 'Loja v1',
+      nodes: [entity('a', 'cliente')],
+      edges: [],
+    }).expect(200);
+
+    const { socket } = await joinDiagram(ctx, viewer, id);
+    const event = nextEvent(socket, 'document_restored');
+
+    const applied = await ctx
+      .http()
+      .post(`/diagram/${id}/versions/apply-generation`)
+      .set(auth(editor))
+      .send({
+        name: 'Loja gerada',
+        nodes: [entity('a', 'cliente'), entity('b', 'pedido')],
+        edges: [{ id: 'e1', source: 'a', target: 'b', type: 'floating' }],
+        requestId: 'req-1',
+      })
+      .expect(201);
+    expect(applied.body).toEqual(
+      expect.objectContaining({
+        name: 'Loja gerada',
+        currentUserRole: 'EDITOR',
+      }),
+    );
+
+    const [backup] = (await list(owner, id)).body;
+    expect(backup).toEqual(
+      expect.objectContaining({
+        kind: 'RESTORE',
+        label: 'Antes da geração por IA',
+        name: 'Loja v1',
+        tableCount: 1,
+        restoredFromId: null,
+      }),
+    );
+
+    expect(await event).toEqual({
+      diagramId: id,
+      versionId: backup.id,
+      userId: editor.id,
+      userName: editor.name,
+      reason: 'generation',
+      requestId: 'req-1',
+    });
+    socket.disconnect();
+
+    const current = await ctx
+      .http()
+      .get(`/diagram/${id}`)
+      .set(auth(owner))
+      .expect(200);
+    expect(current.body.name).toBe('Loja gerada');
+    expect(current.body.nodes.map((n: { id: string }) => n.id)).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(current.body.edges.map((e: { id: string }) => e.id)).toEqual(['e1']);
+  });
+
+  it('aplicar diagrama gerado: leitor é barrado, nome vazio mantém o atual, tipo inválido é recusado', async () => {
+    const id = await sharedDiagram();
+    const url = `/diagram/${id}/versions/apply-generation`;
+
+    await ctx
+      .http()
+      .post(url)
+      .set(auth(viewer))
+      .send({ nodes: [], edges: [] })
+      .expect(403);
+    await ctx
+      .http()
+      .post(url)
+      .set(auth(outsider))
+      .send({ nodes: [], edges: [] })
+      .expect(403);
+
+    await ctx
+      .http()
+      .post(url)
+      .set(auth(owner))
+      .send({ nodes: [{ ...entity('x', 'x'), type: 'bogus' }], edges: [] })
+      .expect(400);
+
+    const kept = await ctx
+      .http()
+      .post(url)
+      .set(auth(owner))
+      .send({ name: '  ', nodes: [entity('a', 'cliente')], edges: [] })
+      .expect(201);
+    expect(kept.body.name).toBe('Loja');
   });
 
   it('excluir o diagrama remove o histórico', async () => {

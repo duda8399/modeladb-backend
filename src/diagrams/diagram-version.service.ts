@@ -1,15 +1,24 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Diagram, DiagramRole, Prisma, VersionKind } from '@prisma/client';
+import {
+  Diagram,
+  DiagramRole,
+  NodeType,
+  Prisma,
+  VersionKind,
+} from '@prisma/client';
 import { PrismaService } from 'src/database/prisma.service';
 import { DiagramService } from './diagram.service';
-import { DiagramEvents } from './diagram-events';
+import { DiagramEvents, DiagramRestoredEvent } from './diagram-events';
+import type { EdgeDto, NodeDto } from './dto/update-diagram.dto';
 
 const MAX_AUTO_VERSIONS = 50;
 const MAX_LABEL_LENGTH = 120;
+const GENERATION_BACKUP_LABEL = 'Antes da geração por IA';
 
 type Snapshot = Pick<Diagram, 'name' | 'nodes' | 'edges'>;
 
@@ -63,6 +72,40 @@ function toEdgeInputs(edges: Diagram['edges']): Prisma.EdgeCreateInput[] {
     target: edge.target,
     label: edge.label,
     type: edge.type,
+    ...(edge.data === null || edge.data === undefined
+      ? {}
+      : { data: edge.data as Prisma.InputJsonValue }),
+  }));
+}
+
+function toNodeType(type: unknown): NodeType {
+  if (typeof type === 'string' && type in NodeType) return type as NodeType;
+  throw new BadRequestException(`Tipo de nó inválido: ${String(type)}`);
+}
+
+function fromNodeDtos(nodes: NodeDto[]): Prisma.NodeCreateInput[] {
+  return nodes.map((node) => ({
+    id: String(node.id),
+    type: toNodeType(node.type),
+    data: (node.data ?? {}) as Prisma.InputJsonValue,
+    position: {
+      x: Number(node.position?.x ?? 0),
+      y: Number(node.position?.y ?? 0),
+    },
+    ...(node.style === null || node.style === undefined
+      ? {}
+      : { style: node.style as Prisma.InputJsonValue }),
+  }));
+}
+
+function fromEdgeDtos(edges: EdgeDto[]): Prisma.EdgeCreateInput[] {
+  return edges.map((edge) => ({
+    id: String(edge.id),
+    source: String(edge.source),
+    sourceHandle: edge.sourceHandle ?? null,
+    target: String(edge.target),
+    label: edge.label ?? null,
+    type: edge.type ?? null,
     ...(edge.data === null || edge.data === undefined
       ? {}
       : { data: edge.data as Prisma.InputJsonValue }),
@@ -164,12 +207,63 @@ export class DiagramVersionService {
 
     await this.snapshot(diagram, userId, VersionKind.RESTORE, null, version.id);
 
-    const restored = await this.prisma.diagram.update({
+    return this.replaceContent(diagramId, userId, {
+      name: version.name,
+      nodes: toNodeInputs(version.nodes),
+      edges: toEdgeInputs(version.edges),
+      versionId,
+      reason: 'restore',
+      requestId: null,
+    });
+  }
+
+  async applyGeneration(
+    diagramId: string,
+    userId: string,
+    content: {
+      name?: string;
+      nodes: NodeDto[];
+      edges: EdgeDto[];
+      requestId?: string;
+    },
+  ) {
+    const diagram = await this.requireRole(diagramId, userId, 'EDIT');
+
+    const backup = await this.snapshot(
+      diagram,
+      userId,
+      VersionKind.RESTORE,
+      GENERATION_BACKUP_LABEL,
+    );
+
+    return this.replaceContent(diagramId, userId, {
+      name: content.name?.trim() || diagram.name,
+      nodes: fromNodeDtos(content.nodes),
+      edges: fromEdgeDtos(content.edges),
+      versionId: backup.id,
+      reason: 'generation',
+      requestId: content.requestId ?? null,
+    });
+  }
+
+  private async replaceContent(
+    diagramId: string,
+    userId: string,
+    content: {
+      name: string;
+      nodes: Prisma.NodeCreateInput[];
+      edges: Prisma.EdgeCreateInput[];
+      versionId: string;
+      reason: DiagramRestoredEvent['reason'];
+      requestId: string | null;
+    },
+  ) {
+    const updated = await this.prisma.diagram.update({
       where: { id: diagramId },
       data: {
-        name: version.name,
-        nodes: { set: toNodeInputs(version.nodes) },
-        edges: { set: toEdgeInputs(version.edges) },
+        name: content.name,
+        nodes: { set: content.nodes },
+        edges: { set: content.edges },
       },
     });
 
@@ -179,13 +273,15 @@ export class DiagramVersionService {
     });
     this.events.restored.next({
       diagramId,
-      versionId,
+      versionId: content.versionId,
       userId,
       userName: user?.name ?? null,
+      reason: content.reason,
+      requestId: content.requestId,
     });
 
     const role = await this.diagramService.getAccessRole(diagramId, userId);
-    return { ...restored, currentUserRole: role };
+    return { ...updated, currentUserRole: role };
   }
 
   private async snapshot(

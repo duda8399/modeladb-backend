@@ -16,7 +16,11 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { DiagramVersionService } from './diagram-version.service';
-import { CreateVersionDto, RenameVersionDto } from './dto/version.dto';
+import {
+  ApplyGenerationDto,
+  CreateVersionDto,
+  RenameVersionDto,
+} from './dto/version.dto';
 
 type AuthRequest = { user?: { sub?: string } };
 
@@ -63,6 +67,19 @@ export class DiagramVersionController {
   ) {
     return this.run(req, 'Não foi possível renomear a versão', (userId) =>
       this.versionService.rename(id, versionId, userId, dto?.label),
+    );
+  }
+
+  @Post('apply-generation')
+  applyGeneration(
+    @Param('id') id: string,
+    @Body() dto: ApplyGenerationDto,
+    @Request() req: AuthRequest,
+  ) {
+    return this.run(
+      req,
+      'Não foi possível aplicar o diagrama gerado',
+      (userId) => this.versionService.applyGeneration(id, userId, dto),
     );
   }
 

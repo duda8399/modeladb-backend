@@ -1,11 +1,11 @@
 import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 
-type PositionDto = {
+export type PositionDto = {
   x: number;
   y: number;
 };
 
-type NodeDto = {
+export type NodeDto = {
   id: string;
   type: string;
   data: Record<string, unknown>;
@@ -13,7 +13,7 @@ type NodeDto = {
   style?: Record<string, unknown> | null;
 };
 
-type EdgeDto = {
+export type EdgeDto = {
   id: string;
   source: string;
   sourceHandle?: string | null;

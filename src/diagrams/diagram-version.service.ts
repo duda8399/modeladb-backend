@@ -15,10 +15,18 @@ import { PrismaService } from 'src/database/prisma.service';
 import { DiagramService } from './diagram.service';
 import { DiagramEvents, DiagramRestoredEvent } from './diagram-events';
 import type { EdgeDto, NodeDto } from './dto/update-diagram.dto';
+import type { ReplaceSource } from './dto/version.dto';
 
 const MAX_AUTO_VERSIONS = 50;
 const MAX_LABEL_LENGTH = 120;
-const GENERATION_BACKUP_LABEL = 'Antes da geração por IA';
+const REPLACE_SOURCE_INFO: Record<
+  ReplaceSource,
+  { label: string; reason: DiagramRestoredEvent['reason'] }
+> = {
+  generation: { label: 'Antes da geração por IA', reason: 'generation' },
+  sql: { label: 'Antes da importação SQL', reason: 'import' },
+  json: { label: 'Antes da importação JSON', reason: 'import' },
+};
 
 type Snapshot = Pick<Diagram, 'name' | 'nodes' | 'edges'>;
 
@@ -217,10 +225,11 @@ export class DiagramVersionService {
     });
   }
 
-  async applyGeneration(
+  async replaceFromClient(
     diagramId: string,
     userId: string,
     content: {
+      source: ReplaceSource;
       name?: string;
       nodes: NodeDto[];
       edges: EdgeDto[];
@@ -228,12 +237,14 @@ export class DiagramVersionService {
     },
   ) {
     const diagram = await this.requireRole(diagramId, userId, 'EDIT');
+    const info = REPLACE_SOURCE_INFO[content.source];
+    if (!info) throw new BadRequestException('Origem inválida.');
 
     const backup = await this.snapshot(
       diagram,
       userId,
       VersionKind.RESTORE,
-      GENERATION_BACKUP_LABEL,
+      info.label,
     );
 
     return this.replaceContent(diagramId, userId, {
@@ -241,7 +252,7 @@ export class DiagramVersionService {
       nodes: fromNodeDtos(content.nodes),
       edges: fromEdgeDtos(content.edges),
       versionId: backup.id,
-      reason: 'generation',
+      reason: info.reason,
       requestId: content.requestId ?? null,
     });
   }

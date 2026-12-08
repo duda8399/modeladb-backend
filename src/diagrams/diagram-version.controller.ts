@@ -17,9 +17,9 @@ import {
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { DiagramVersionService } from './diagram-version.service';
 import {
-  ApplyGenerationDto,
   CreateVersionDto,
   RenameVersionDto,
+  ReplaceContentDto,
 } from './dto/version.dto';
 
 type AuthRequest = { user?: { sub?: string } };
@@ -70,16 +70,14 @@ export class DiagramVersionController {
     );
   }
 
-  @Post('apply-generation')
-  applyGeneration(
+  @Post('replace')
+  replace(
     @Param('id') id: string,
-    @Body() dto: ApplyGenerationDto,
+    @Body() dto: ReplaceContentDto,
     @Request() req: AuthRequest,
   ) {
-    return this.run(
-      req,
-      'Não foi possível aplicar o diagrama gerado',
-      (userId) => this.versionService.applyGeneration(id, userId, dto),
+    return this.run(req, 'Não foi possível substituir o diagrama', (userId) =>
+      this.versionService.replaceFromClient(id, userId, dto),
     );
   }
 

@@ -317,9 +317,10 @@ describe('Histórico de versões (integração)', () => {
 
     const applied = await ctx
       .http()
-      .post(`/diagram/${id}/versions/apply-generation`)
+      .post(`/diagram/${id}/versions/replace`)
       .set(auth(editor))
       .send({
+        source: 'generation',
         name: 'Loja gerada',
         nodes: [entity('a', 'cliente'), entity('b', 'pedido')],
         edges: [{ id: 'e1', source: 'a', target: 'b', type: 'floating' }],
@@ -367,37 +368,111 @@ describe('Histórico de versões (integração)', () => {
     expect(current.body.edges.map((e: { id: string }) => e.id)).toEqual(['e1']);
   });
 
-  it('aplicar diagrama gerado: leitor é barrado, nome vazio mantém o atual, tipo inválido é recusado', async () => {
+  it('substituir o diagrama: leitor é barrado, nome vazio mantém o atual, tipo ou origem inválidos são recusados', async () => {
     const id = await sharedDiagram();
-    const url = `/diagram/${id}/versions/apply-generation`;
+    const url = `/diagram/${id}/versions/replace`;
 
     await ctx
       .http()
       .post(url)
       .set(auth(viewer))
-      .send({ nodes: [], edges: [] })
+      .send({ source: 'generation', nodes: [], edges: [] })
       .expect(403);
     await ctx
       .http()
       .post(url)
       .set(auth(outsider))
-      .send({ nodes: [], edges: [] })
+      .send({ source: 'generation', nodes: [], edges: [] })
       .expect(403);
 
     await ctx
       .http()
       .post(url)
       .set(auth(owner))
-      .send({ nodes: [{ ...entity('x', 'x'), type: 'bogus' }], edges: [] })
+      .send({
+        source: 'generation',
+        nodes: [{ ...entity('x', 'x'), type: 'bogus' }],
+        edges: [],
+      })
       .expect(400);
 
     const kept = await ctx
       .http()
       .post(url)
       .set(auth(owner))
-      .send({ name: '  ', nodes: [entity('a', 'cliente')], edges: [] })
+      .send({
+        source: 'json',
+        name: '  ',
+        nodes: [entity('a', 'cliente')],
+        edges: [],
+      })
       .expect(201);
     expect(kept.body.name).toBe('Loja');
+
+    await ctx
+      .http()
+      .post(url)
+      .set(auth(owner))
+      .send({ nodes: [], edges: [] })
+      .expect(400);
+    await ctx
+      .http()
+      .post(url)
+      .set(auth(owner))
+      .send({ source: 'outra', nodes: [], edges: [] })
+      .expect(400);
+  });
+
+  it('importar SQL guarda backup com rótulo próprio e avisa com o motivo importação', async () => {
+    const id = await sharedDiagram();
+    await save(owner, id, {
+      name: 'Loja v1',
+      nodes: [entity('a', 'cliente')],
+      edges: [],
+    }).expect(200);
+
+    const { socket } = await joinDiagram(ctx, viewer, id);
+    const event = nextEvent(socket, 'document_restored');
+
+    const imported = await ctx
+      .http()
+      .post(`/diagram/${id}/versions/replace`)
+      .set(auth(owner))
+      .send({
+        source: 'sql',
+        nodes: [entity('p', 'produto'), view('v')],
+        edges: [],
+        requestId: 'req-sql',
+      })
+      .expect(201);
+    expect(imported.body.name).toBe('Loja v1');
+
+    const [backup] = (await list(owner, id)).body;
+    expect(backup).toEqual(
+      expect.objectContaining({
+        kind: 'RESTORE',
+        label: 'Antes da importação SQL',
+        tableCount: 1,
+      }),
+    );
+    expect(await event).toEqual(
+      expect.objectContaining({
+        versionId: backup.id,
+        reason: 'import',
+        requestId: 'req-sql',
+      }),
+    );
+    socket.disconnect();
+
+    const current = await ctx
+      .http()
+      .get(`/diagram/${id}`)
+      .set(auth(owner))
+      .expect(200);
+    expect(current.body.nodes.map((n: { id: string }) => n.id)).toEqual([
+      'p',
+      'v',
+    ]);
   });
 
   it('excluir o diagrama remove o histórico', async () => {

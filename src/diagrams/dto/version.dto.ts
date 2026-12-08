@@ -1,4 +1,10 @@
-import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import type { EdgeDto, NodeDto } from './update-diagram.dto';
 
 export class CreateVersionDto {
@@ -15,7 +21,13 @@ export class RenameVersionDto {
   label?: string | null;
 }
 
-export class ApplyGenerationDto {
+export const REPLACE_SOURCES = ['generation', 'sql', 'json'] as const;
+export type ReplaceSource = (typeof REPLACE_SOURCES)[number];
+
+export class ReplaceContentDto {
+  @IsIn(REPLACE_SOURCES)
+  source: ReplaceSource;
+
   @IsOptional()
   @IsString()
   @MaxLength(120)

@@ -7,7 +7,7 @@ export type DiagramRestoredEvent = {
   versionId: string;
   userId: string;
   userName: string | null;
-  reason: 'restore' | 'generation';
+  reason: 'restore' | 'generation' | 'import';
   requestId: string | null;
 };
 
